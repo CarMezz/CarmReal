@@ -29,6 +29,8 @@ public final class RainErosionConfig {
     private static final ForgeConfigSpec.IntValue DYNAMIC_WIND_RANGE;
     private static final ForgeConfigSpec.IntValue DYNAMIC_WIND_INTERVAL_TICKS;
     private static final ForgeConfigSpec.DoubleValue DYNAMIC_ADAPTATION_CHANCE;
+    private static final ForgeConfigSpec.BooleanValue ENABLE_TRUE_WEATHER_RAIN_SHADOW;
+    private static final ForgeConfigSpec.BooleanValue ENABLE_WIND_PARTICLES;
 
     // --- Part 2: Permanent Flowing-Water Erosion ---
     private static final ForgeConfigSpec.BooleanValue ENABLE_WATER_EROSION;
@@ -38,6 +40,12 @@ public final class RainErosionConfig {
     private static final ForgeConfigSpec.DoubleValue EROSION_SPEED_MULTIPLIER;
     private static final ForgeConfigSpec.BooleanValue ERODE_WOOD;
     private static final ForgeConfigSpec.BooleanValue RAIN_RUNOFF_EROSION;
+    private static final ForgeConfigSpec.BooleanValue ENABLE_SEDIMENTATION;
+    private static final ForgeConfigSpec.DoubleValue SEDIMENT_DEPOSIT_CHANCE;
+    private static final ForgeConfigSpec.BooleanValue ENABLE_ROOT_STABILIZATION;
+    private static final ForgeConfigSpec.BooleanValue ENABLE_LANDSLIDES;
+    private static final ForgeConfigSpec.IntValue MAX_LANDSLIDES_PER_BURST;
+    private static final ForgeConfigSpec.BooleanValue ENABLE_MUD_LIFECYCLE;
     private static final ForgeConfigSpec.BooleanValue DROP_ERODED_BLOCKS;
     private static final ForgeConfigSpec.BooleanValue DROP_ERODED_PLANTS;
     private static final ForgeConfigSpec.BooleanValue SHOW_CRACKS_AND_PARTICLES;
@@ -117,6 +125,14 @@ public final class RainErosionConfig {
                 .comment("Per-pass probability that a column touched by the live wind wave updates its vegetation.")
                 .defineInRange("dynamicAdaptationChance", 0.45, 0.05, 1.0);
 
+        ENABLE_TRUE_WEATHER_RAIN_SHADOW = BUILDER
+                .comment("Suppress actual rain/snow rendering, rain splashes, cauldron filling, farmland rain hydration, and snow accumulation inside strong rain shadows.")
+                .define("enableTrueWeatherRainShadow", true);
+
+        ENABLE_WIND_PARTICLES = BUILDER
+                .comment("Spawn subtle ambient particles drifting West (-X): desert dust in rain shadows, mist on wet windward slopes/waterfalls, and wind-bent campfire smoke.")
+                .define("enableWindParticles", true);
+
         BUILDER.pop();
 
         BUILDER.comment("Permanent flowing-water erosion (dense stone/brick/deepslate/obsidian blocks always resist erosion)")
@@ -149,6 +165,30 @@ public final class RainErosionConfig {
         RAIN_RUNOFF_EROSION = BUILDER
                 .comment("Combine with cloud-moisture map: during rain, exposed steep soft soils on humid windward slopes slowly weather while dry rain-shadow areas stay untouched.")
                 .define("rainRunoffErosion", true);
+
+        ENABLE_SEDIMENTATION = BUILDER
+                .comment("Deposit eroded sand/gravel/mud/clay downstream where flowing water slows down, forming sandbars and riverbanks.")
+                .define("enableSedimentation", true);
+
+        SEDIMENT_DEPOSIT_CHANCE = BUILDER
+                .comment("Probability that an eroded sediment packet settles when it reaches slow/shallow water.")
+                .defineInRange("sedimentDepositChance", 0.45, 0.05, 1.0);
+
+        ENABLE_ROOT_STABILIZATION = BUILDER
+                .comment("Roots, logs, mangrove roots, bamboo, sugar cane, and turf slow soil erosion; bare dry rain-shadow soil erodes faster.")
+                .define("enableRootStabilization", true);
+
+        ENABLE_LANDSLIDES = BUILDER
+                .comment("Undercut or rain-soaked steep soft slopes can slump downward unless supported by dense retaining walls (stone/bricks/deepslate).")
+                .define("enableLandslides", true);
+
+        MAX_LANDSLIDES_PER_BURST = BUILDER
+                .comment("Maximum number of blocks that can slump per erosion interval to prevent lag spikes.")
+                .defineInRange("maxLandslidesPerBurst", 6, 1, 32);
+
+        ENABLE_MUD_LIFECYCLE = BUILDER
+                .comment("Dirt beside water/during heavy rain softens into mud; mud in dry rain shadows dries into packed mud.")
+                .define("enableMudLifecycle", true);
 
         DROP_ERODED_BLOCKS = BUILDER
                 .comment("Drop item entities when bulk soil blocks (dirt/sand/gravel) erode away. False prevents lag near large waterfalls.")
@@ -188,6 +228,8 @@ public final class RainErosionConfig {
     public static int dynamicWindRange = 96;
     public static int dynamicWindIntervalTicks = 6;
     public static double dynamicAdaptationChance = 0.45;
+    public static boolean enableTrueWeatherRainShadow = true;
+    public static boolean enableWindParticles = true;
 
     public static boolean enableWaterErosion = true;
     public static int erosionIntervalTicks = 10;
@@ -196,6 +238,12 @@ public final class RainErosionConfig {
     public static double erosionSpeedMultiplier = 1.0;
     public static boolean erodeWood = true;
     public static boolean rainRunoffErosion = true;
+    public static boolean enableSedimentation = true;
+    public static double sedimentDepositChance = 0.45;
+    public static boolean enableRootStabilization = true;
+    public static boolean enableLandslides = true;
+    public static int maxLandslidesPerBurst = 6;
+    public static boolean enableMudLifecycle = true;
     public static boolean dropErodedBlocks = false;
     public static boolean dropErodedPlants = true;
     public static boolean showCracksAndParticles = true;
@@ -223,6 +271,8 @@ public final class RainErosionConfig {
         dynamicWindRange = DYNAMIC_WIND_RANGE.get();
         dynamicWindIntervalTicks = DYNAMIC_WIND_INTERVAL_TICKS.get();
         dynamicAdaptationChance = DYNAMIC_ADAPTATION_CHANCE.get();
+        enableTrueWeatherRainShadow = ENABLE_TRUE_WEATHER_RAIN_SHADOW.get();
+        enableWindParticles = ENABLE_WIND_PARTICLES.get();
 
         enableWaterErosion = ENABLE_WATER_EROSION.get();
         erosionIntervalTicks = EROSION_INTERVAL_TICKS.get();
@@ -231,11 +281,18 @@ public final class RainErosionConfig {
         erosionSpeedMultiplier = EROSION_SPEED_MULTIPLIER.get();
         erodeWood = ERODE_WOOD.get();
         rainRunoffErosion = RAIN_RUNOFF_EROSION.get();
+        enableSedimentation = ENABLE_SEDIMENTATION.get();
+        sedimentDepositChance = SEDIMENT_DEPOSIT_CHANCE.get();
+        enableRootStabilization = ENABLE_ROOT_STABILIZATION.get();
+        enableLandslides = ENABLE_LANDSLIDES.get();
+        maxLandslidesPerBurst = MAX_LANDSLIDES_PER_BURST.get();
+        enableMudLifecycle = ENABLE_MUD_LIFECYCLE.get();
         dropErodedBlocks = DROP_ERODED_BLOCKS.get();
         dropErodedPlants = DROP_ERODED_PLANTS.get();
         showCracksAndParticles = SHOW_CRACKS_AND_PARTICLES.get();
         minErosionY = MIN_EROSION_Y.get();
 
         MoistureField.clearCache();
+        WeatherShadowHelper.clearCaches();
     }
 }

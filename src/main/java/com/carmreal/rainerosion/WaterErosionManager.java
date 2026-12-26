@@ -23,6 +23,7 @@ import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.event.level.LevelEvent;
@@ -49,9 +50,14 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class WaterErosionManager {
     private static final int MAX_QUEUE_PER_LEVEL = 4096;
+    private static final int MAX_SEDIMENT_PER_LEVEL = 512;
     private static final int MAX_SOUNDS_PER_BURST = 4;
 
+    private record SedimentPacket(BlockPos origin, BlockState depositState) {
+    }
+
     private static final Map<ResourceKey<Level>, Deque<BlockPos>> ACTIVE_QUEUES = new ConcurrentHashMap<>();
+    private static final Map<ResourceKey<Level>, Deque<SedimentPacket>> SEDIMENT_QUEUES = new ConcurrentHashMap<>();
     private static final Map<ResourceKey<Level>, Integer> TICK_COUNTERS = new ConcurrentHashMap<>();
 
     private WaterErosionManager() {
@@ -63,9 +69,11 @@ public final class WaterErosionManager {
     public static void onLevelUnload(final LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel sl) {
             ACTIVE_QUEUES.remove(sl.dimension());
+            SEDIMENT_QUEUES.remove(sl.dimension());
             TICK_COUNTERS.remove(sl.dimension());
             if (sl.dimension() == Level.OVERWORLD) {
                 MoistureField.clearCache();
+                WeatherShadowHelper.clearCaches();
             }
         }
     }
@@ -117,6 +125,12 @@ public final class WaterErosionManager {
         ErosionSavedData data = ErosionSavedData.get(level);
         RandomSource random = level.getRandom();
         int[] soundBudget = {MAX_SOUNDS_PER_BURST};
+        int[] landslideBudget = {Math.max(1, RainErosionConfig.maxLandslidesPerBurst)};
+
+        // 0. Process a small slice of carried sediment packets (#1 sedimentation: sandbars/gravel shoals downstream).
+        if (RainErosionConfig.enableSedimentation) {
+            processSedimentQueue(level, random, soundBudget);
+        }
 
         // 1. Drain a bounded slice of recently updated active water positions (fresh buckets/waterfalls react fast).
         Deque<BlockPos> queue = ACTIVE_QUEUES.get(dim);
@@ -132,7 +146,7 @@ public final class WaterErosionManager {
                 }
                 FluidState fluid = level.getFluidState(pos);
                 if (fluid.is(FluidTags.WATER) && isActiveErosiveWater(level, pos, fluid)) {
-                    erodeAroundWater(level, data, pos, fluid, random, soundBudget);
+                    erodeAroundWater(level, data, pos, fluid, random, soundBudget, landslideBudget);
                     if (random.nextFloat() < 0.72f && queue.size() < MAX_QUEUE_PER_LEVEL) {
                         queue.addLast(pos);
                     }
@@ -181,14 +195,14 @@ public final class WaterErosionManager {
                 FluidState fluid = state.getFluidState();
                 if (fluid.is(FluidTags.WATER) && isActiveErosiveWater(level, samplePos, fluid)) {
                     BlockPos waterPos = samplePos.immutable();
-                    erodeAroundWater(level, data, waterPos, fluid, random, soundBudget);
+                    erodeAroundWater(level, data, waterPos, fluid, random, soundBudget, landslideBudget);
                     // Feed discovered flowing water into queue for sustained carving.
                     if (random.nextFloat() < 0.25f) {
                         enqueueWaterPos(level, waterPos);
                     }
                 } else if (isRainingOverworld && (i & 7) == 0) {
                     // Synergy with Part 1: rain only weathers exposed steep slopes inside humid/windward zones.
-                    tryRainRunoff(level, data, rx, rz, random, soundBudget);
+                    tryRainRunoff(level, data, rx, rz, random, soundBudget, landslideBudget);
                 }
             }
         }
@@ -234,7 +248,8 @@ public final class WaterErosionManager {
             final BlockPos waterPos,
             final FluidState fluid,
             final RandomSource random,
-            final int[] soundBudget
+            final int[] soundBudget,
+            final int[] landslideBudget
     ) {
         boolean falling = fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING);
         if (!falling) {
@@ -257,15 +272,24 @@ public final class WaterErosionManager {
         // 2. Carve directly downward (strongest erosion under waterfalls and streams).
         BlockPos below = waterPos.below();
         if (below.getY() >= RainErosionConfig.minErosionY) {
-            applyWear(level, data, below, verticalWear, random, soundBudget, true);
+            applyWear(level, data, below, verticalWear, random, soundBudget, landslideBudget, true);
         }
 
-        // 3. Erode riverbanks and walls horizontally adjacent to rushing water.
+        // 3. Erode riverbanks and walls horizontally adjacent to rushing water (+ #6 riverbank dirt -> mud).
         for (Direction d : Direction.Plane.HORIZONTAL) {
             if (random.nextFloat() < 0.55f) {
                 BlockPos side = waterPos.relative(d);
                 if (side.getY() >= RainErosionConfig.minErosionY) {
-                    applyWear(level, data, side, bankWear, random, soundBudget, false);
+                    if (RainErosionConfig.enableMudLifecycle && level.isLoaded(side)
+                            && level.getBlockState(side).is(Blocks.DIRT) && random.nextFloat() < 0.08f) {
+                        level.setBlock(side, Blocks.MUD.defaultBlockState(), 3);
+                        if (RainErosionConfig.showCracksAndParticles && soundBudget[0] > 0) {
+                            soundBudget[0]--;
+                            level.playSound(null, side, SoundEvents.MUD_PLACE, SoundSource.BLOCKS, 0.25f, 0.9f);
+                        }
+                    } else {
+                        applyWear(level, data, side, bankWear, random, soundBudget, landslideBudget, false);
+                    }
                 }
             }
         }
@@ -277,7 +301,8 @@ public final class WaterErosionManager {
             final int x,
             final int z,
             final RandomSource random,
-            final int[] soundBudget
+            final int[] soundBudget,
+            final int[] landslideBudget
     ) {
         if (random.nextFloat() > 0.25f) {
             return;
@@ -291,9 +316,7 @@ public final class WaterErosionManager {
             return;
         }
 
-        ChunkGenerator generator = level.getChunkSource().getGenerator();
-        RandomState randomState = level.getChunkSource().randomState();
-        float moisture = MoistureField.sampleMoisture(level.getSeed(), generator, level, randomState, x, z);
+        float moisture = WeatherShadowHelper.getServerMoisture(level, x, z);
         // Rain runoff ONLY affects humid/windward zones where clouds actually drop rain (no erosion in rain shadow).
         if (moisture < RainErosionConfig.humidThreshold) {
             return;
@@ -313,10 +336,20 @@ public final class WaterErosionManager {
         }
 
         BlockState state = level.getBlockState(topPos);
+        // #6 Mud lifecycle: rain-soaked exposed dirt softens into mud on wet windward slopes.
+        if (RainErosionConfig.enableMudLifecycle && state.is(Blocks.DIRT) && random.nextFloat() < 0.16f) {
+            level.setBlock(topPos, Blocks.MUD.defaultBlockState(), 3);
+            return;
+        }
+
         if (state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.DIRT) || state.is(Blocks.COARSE_DIRT)
                 || state.is(Blocks.GRAVEL) || state.is(Blocks.SAND) || state.is(Blocks.RED_SAND) || state.is(Blocks.MUD)) {
             int wear = Math.max(1, (int) Math.round(RainErosionConfig.erosionSpeedMultiplier));
-            applyWear(level, data, topPos, wear, random, soundBudget, false);
+            applyWear(level, data, topPos, wear, random, soundBudget, landslideBudget, false);
+            // #3 Rain-soaked steep soft slopes can slump even before full channel carving.
+            if (RainErosionConfig.enableLandslides && landslideBudget[0] > 0 && random.nextFloat() < 0.09f) {
+                trySlideBlock(level, topPos, random, soundBudget, landslideBudget);
+            }
         }
     }
 
@@ -327,6 +360,7 @@ public final class WaterErosionManager {
             final int amount,
             final RandomSource random,
             final int[] soundBudget,
+            final int[] landslideBudget,
             final boolean isVerticalUnderWater
     ) {
         if (!level.isLoaded(pos)) {
@@ -356,10 +390,24 @@ public final class WaterErosionManager {
             return;
         }
 
-        int wear = data.addWear(pos, amount);
-        if (wear < spec.threshold()) {
+        // #2 Root & vegetation stabilization vs dry barren rain-shadow fragility.
+        int effectiveAmount = amount;
+        int effectiveThreshold = spec.threshold();
+        if (RainErosionConfig.enableRootStabilization) {
+            int stability = computeRootStability(level, pos, state);
+            if (stability > 1) {
+                effectiveThreshold = spec.threshold() * stability;
+            } else if (level.dimension() == Level.OVERWORLD
+                    && WeatherShadowHelper.getServerMoisture(level, pos.getX(), pos.getZ()) < RainErosionConfig.aridThreshold) {
+                // Barren dry rain-shadow soil with no roots carves twice as fast in flash floods!
+                effectiveAmount = amount * 2;
+            }
+        }
+
+        int wear = data.addWear(pos, effectiveAmount);
+        if (wear < effectiveThreshold) {
             if (RainErosionConfig.showCracksAndParticles) {
-                int stage = Math.min(9, (int) ((wear * 10L) / spec.threshold()));
+                int stage = Math.min(9, (int) ((wear * 10L) / effectiveThreshold));
                 if (stage >= 2) {
                     level.destroyBlockProgress(breakerId(pos), pos, stage);
                 }
@@ -397,6 +445,14 @@ public final class WaterErosionManager {
         if (spec.nextState() != null) {
             level.setBlock(pos, spec.nextState(), 3);
         } else {
+            // #1 Enqueue carried sediment to settle downstream in slow/shallow water.
+            if (RainErosionConfig.enableSedimentation) {
+                BlockState deposit = sedimentDepositFor(state);
+                if (deposit != null) {
+                    enqueueSediment(level, pos, deposit);
+                }
+            }
+
             if (RainErosionConfig.dropErodedBlocks) {
                 Block.dropResources(state, level, pos);
             }
@@ -418,9 +474,249 @@ public final class WaterErosionManager {
                 level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
             }
             data.incrementEroded();
+
+            // #3 Trigger landslides on adjacent undercut soft slopes.
+            if (RainErosionConfig.enableLandslides && landslideBudget[0] > 0) {
+                for (Direction d : Direction.Plane.HORIZONTAL) {
+                    if (landslideBudget[0] <= 0) {
+                        break;
+                    }
+                    BlockPos bank = pos.relative(d);
+                    trySlideBlock(level, bank, random, soundBudget, landslideBudget);
+                    trySlideBlock(level, bank.above(), random, soundBudget, landslideBudget);
+                }
+            }
         }
 
         scheduleAdjacentWaterTicks(level, pos);
+    }
+
+    /**
+     * #2 Returns erosion resistance multiplier: 4x for mangrove roots, 3x for rooted dirt/logs/bamboo/sugar cane,
+     * 2x for dense turf/grass/ferns/bushes/moss, 1x for bare unprotected soil.
+     */
+    private static int computeRootStability(final ServerLevel level, final BlockPos pos, final BlockState state) {
+        if (state.is(Blocks.MUDDY_MANGROVE_ROOTS) || state.is(Blocks.MANGROVE_ROOTS)) {
+            return 4;
+        }
+        if (state.is(Blocks.ROOTED_DIRT)) {
+            return 3;
+        }
+        int best = 1;
+        BlockPos above = pos.above();
+        if (level.isLoaded(above)) {
+            BlockState up = level.getBlockState(above);
+            if (up.is(BlockTags.OVERWORLD_NATURAL_LOGS) || up.is(Blocks.BAMBOO) || up.is(Blocks.SUGAR_CANE)) {
+                return 3;
+            }
+            if (up.is(Blocks.SHORT_GRASS) || up.is(Blocks.TALL_GRASS) || up.is(Blocks.FERN)
+                    || up.is(Blocks.LARGE_FERN) || up.is(Blocks.BUSH) || up.is(Blocks.MOSS_CARPET)) {
+                best = 2;
+            }
+        }
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos adj = pos.relative(d);
+            if (!level.isLoaded(adj)) {
+                continue;
+            }
+            BlockState s = level.getBlockState(adj);
+            if (s.is(Blocks.MANGROVE_ROOTS) || s.is(Blocks.MUDDY_MANGROVE_ROOTS)) {
+                return 4;
+            }
+            if (s.is(Blocks.ROOTED_DIRT)) {
+                best = Math.max(best, 3);
+            }
+            BlockPos adjUp = adj.above();
+            if (level.isLoaded(adjUp)) {
+                BlockState su = level.getBlockState(adjUp);
+                if (su.is(BlockTags.OVERWORLD_NATURAL_LOGS) || su.is(Blocks.BAMBOO) || su.is(Blocks.SUGAR_CANE)) {
+                    best = Math.max(best, 3);
+                }
+            }
+        }
+        return best;
+    }
+
+    /** #1 Maps an eroded soil block to the sediment it deposits downstream. */
+    private static @Nullable BlockState sedimentDepositFor(final BlockState eroded) {
+        if (eroded.is(Blocks.SAND)) {
+            return Blocks.SAND.defaultBlockState();
+        }
+        if (eroded.is(Blocks.RED_SAND)) {
+            return Blocks.RED_SAND.defaultBlockState();
+        }
+        if (eroded.is(Blocks.GRAVEL)) {
+            return Blocks.GRAVEL.defaultBlockState();
+        }
+        if (eroded.is(Blocks.MUD) || eroded.is(Blocks.MUDDY_MANGROVE_ROOTS)) {
+            return Blocks.MUD.defaultBlockState();
+        }
+        if (eroded.is(Blocks.CLAY)) {
+            return Blocks.CLAY.defaultBlockState();
+        }
+        return null;
+    }
+
+    private static void enqueueSediment(final ServerLevel level, final BlockPos origin, final BlockState deposit) {
+        Deque<SedimentPacket> q = SEDIMENT_QUEUES.computeIfAbsent(level.dimension(), _ -> new ArrayDeque<>());
+        if (q.size() < MAX_SEDIMENT_PER_LEVEL) {
+            q.addLast(new SedimentPacket(origin.immutable(), deposit));
+        }
+    }
+
+    private static void processSedimentQueue(final ServerLevel level, final RandomSource random, final int[] soundBudget) {
+        Deque<SedimentPacket> q = SEDIMENT_QUEUES.get(level.dimension());
+        if (q == null || q.isEmpty()) {
+            return;
+        }
+        int budget = Math.min(q.size(), 12);
+        double chance = RainErosionConfig.sedimentDepositChance;
+
+        for (int i = 0; i < budget; i++) {
+            SedimentPacket pkt = q.pollFirst();
+            if (pkt == null || !level.isLoaded(pkt.origin()) || random.nextDouble() > chance) {
+                continue;
+            }
+            BlockPos cur = pkt.origin();
+            for (int step = 0; step < 20; step++) {
+                if (!level.isLoaded(cur)) {
+                    break;
+                }
+                FluidState fs = level.getFluidState(cur);
+                if (!fs.is(FluidTags.WATER)) {
+                    break;
+                }
+                // Drop down if falling water exists below.
+                BlockPos down = cur.below();
+                if (level.getFluidState(down).is(FluidTags.WATER)) {
+                    cur = down;
+                    continue;
+                }
+                // Slow shallow water over a solid riverbed: deposit sediment bar!
+                BlockState floor = level.getBlockState(down);
+                boolean isSlow = !fs.isSource() && fs.getAmount() <= 4;
+                boolean isCalmShallowEdge = fs.isSource() && step >= 4 && !level.getFluidState(cur.above()).is(FluidTags.WATER);
+                if ((isSlow || isCalmShallowEdge) && !floor.isAir() && floor.getFluidState().isEmpty()
+                        && !floor.hasBlockEntity() && level.getBlockState(cur).is(Blocks.WATER)) {
+                    level.setBlock(cur, pkt.depositState(), 3);
+                    if (RainErosionConfig.showCracksAndParticles && soundBudget[0] > 0) {
+                        soundBudget[0]--;
+                        level.playSound(null, cur, SoundEvents.GRAVEL_PLACE, SoundSource.BLOCKS, 0.25f, 0.8f);
+                    }
+                    break;
+                }
+
+                // Step downstream using water flow vector (or lowest-amount water neighbor).
+                Vec3 flow = fs.getFlow(level, cur);
+                Direction nextDir = null;
+                if (flow.lengthSqr() > 0.001) {
+                    nextDir = Math.abs(flow.x) >= Math.abs(flow.z)
+                            ? (flow.x > 0 ? Direction.EAST : Direction.WEST)
+                            : (flow.z > 0 ? Direction.SOUTH : Direction.NORTH);
+                }
+                BlockPos next = nextDir != null ? cur.relative(nextDir) : null;
+                if (next == null || !level.isLoaded(next) || !level.getFluidState(next).is(FluidTags.WATER)) {
+                    int bestAmt = Integer.MAX_VALUE;
+                    BlockPos bestPos = null;
+                    for (Direction d : Direction.Plane.HORIZONTAL) {
+                        BlockPos n = cur.relative(d);
+                        if (!level.isLoaded(n)) {
+                            continue;
+                        }
+                        FluidState nfs = level.getFluidState(n);
+                        if (nfs.is(FluidTags.WATER) && !nfs.isSource() && nfs.getAmount() < bestAmt) {
+                            bestAmt = nfs.getAmount();
+                            bestPos = n;
+                        }
+                    }
+                    if (bestPos == null) {
+                        break;
+                    }
+                    next = bestPos;
+                }
+                cur = next;
+            }
+        }
+    }
+
+    /** #3 Slides an unsupported or steep-edge soft-soil block down 1 block (dense masonry walls stop slides). */
+    private static void trySlideBlock(
+            final ServerLevel level,
+            final BlockPos pos,
+            final RandomSource random,
+            final int[] soundBudget,
+            final int[] landslideBudget
+    ) {
+        if (landslideBudget[0] <= 0 || pos.getY() <= RainErosionConfig.minErosionY || !level.isLoaded(pos)) {
+            return;
+        }
+        BlockState st = level.getBlockState(pos);
+        boolean isSoftSlide = st.is(Blocks.DIRT) || st.is(Blocks.COARSE_DIRT) || st.is(Blocks.GRASS_BLOCK)
+                || st.is(Blocks.MUD) || st.is(Blocks.GRAVEL) || st.is(Blocks.SAND)
+                || st.is(Blocks.RED_SAND) || st.is(Blocks.SNOW_BLOCK);
+        if (!isSoftSlide || isDenseProtected(level, pos, st)) {
+            return;
+        }
+        // Roots hold banks against landslides!
+        if (RainErosionConfig.enableRootStabilization && computeRootStability(level, pos, st) >= 3) {
+            return;
+        }
+
+        // Choose a drop target: straight below if undercut, else a steep side drop (>= 2 blocks open).
+        BlockPos target = null;
+        BlockPos below = pos.below();
+        if (canSlideInto(level, below)) {
+            target = below;
+        } else {
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                BlockPos side = pos.relative(d);
+                if (!canSlideInto(level, side)) {
+                    continue;
+                }
+                BlockPos sideBelow = side.below();
+                if (canSlideInto(level, sideBelow)) {
+                    target = sideBelow;
+                    break;
+                }
+            }
+        }
+        if (target == null) {
+            return;
+        }
+
+        BlockState tumbled = (st.is(Blocks.GRASS_BLOCK) || st.is(Blocks.DIRT))
+                ? Blocks.COARSE_DIRT.defaultBlockState()
+                : st;
+        BlockPos above = pos.above();
+        if (isFragilePlant(level.getBlockState(above))) {
+            level.destroyBlock(above, RainErosionConfig.dropErodedPlants);
+        }
+
+        level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+        level.setBlock(target, tumbled, 3);
+        landslideBudget[0]--;
+
+        if (RainErosionConfig.showCracksAndParticles) {
+            level.sendParticles(
+                    new BlockParticleOption(ParticleTypes.BLOCK, st),
+                    target.getX() + 0.5, target.getY() + 0.6, target.getZ() + 0.5,
+                    8, 0.35, 0.3, 0.35, 0.06
+            );
+            if (soundBudget[0] > 0) {
+                soundBudget[0]--;
+                SoundEvent snd = (st.is(Blocks.SAND) || st.is(Blocks.RED_SAND)) ? SoundEvents.SAND_FALL : SoundEvents.GRAVEL_FALL;
+                level.playSound(null, target, snd, SoundSource.BLOCKS, 0.4f, 0.75f + random.nextFloat() * 0.25f);
+            }
+        }
+        scheduleAdjacentWaterTicks(level, pos);
+    }
+
+    private static boolean canSlideInto(final ServerLevel level, final BlockPos pos) {
+        if (!level.isLoaded(pos) || pos.getY() <= RainErosionConfig.minErosionY) {
+            return false;
+        }
+        BlockState st = level.getBlockState(pos);
+        return st.isAir() || st.is(Blocks.WATER) || isFragilePlant(st);
     }
 
     private static void scheduleAdjacentWaterTicks(final ServerLevel level, final BlockPos pos) {

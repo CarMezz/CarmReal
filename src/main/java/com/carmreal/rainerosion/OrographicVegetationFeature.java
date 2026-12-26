@@ -99,7 +99,7 @@ public record OrographicVegetationFeature() implements Feature {
 
                 switch (zone) {
                     case RAIN_SHADOW -> changedAny |= applyRainShadow(level, surfacePos, ground, topY, maxY, temp, moisture, modifySurfaceSoil, roll, roll2);
-                    case SEMI_ARID -> changedAny |= applySemiArid(level, surfacePos, ground, topY, maxY, moisture, roll, roll2);
+                    case SEMI_ARID -> changedAny |= applySemiArid(level, seed, surfacePos, ground, topY, maxY, moisture, roll);
                     case MODERATE -> {
                         // Preserve vanilla vegetation in moderate zones.
                         if (!snowy && isFertileSoil(ground) && level.isEmptyBlock(abovePos) && moisture > 0.54f && roll < 0.08f) {
@@ -171,22 +171,24 @@ public record OrographicVegetationFeature() implements Feature {
 
     private static boolean applySemiArid(
             final WorldGenLevel level,
+            final long seed,
             final BlockPos surfacePos,
             final BlockState ground,
             final int topY,
             final int maxY,
             final float moisture,
-            final float roll,
-            final float roll2
+            final float roll
     ) {
         double arid = RainErosionConfig.aridThreshold;
         double semi = RainErosionConfig.semiAridThreshold;
         float dryness = (float) Math.max(0.0, Math.min(1.0, (semi - moisture) / Math.max(0.01, semi - arid)));
 
         boolean changed = false;
-        // Thin trees heavily near arid edge, lightly near moderate edge.
-        boolean clearTrees = roll2 < dryness * 0.78f;
-        if (roll < dryness * 0.88f) {
+        // Decide tree removal per 6x6 cell so an entire tree is either removed cleanly or kept fully intact (no bald trunks!).
+        int cellX = Math.floorDiv(surfacePos.getX(), 6);
+        int cellZ = Math.floorDiv(surfacePos.getZ(), 6);
+        boolean clearTrees = columnHash(seed, cellX, cellZ, 0x3C6EF372L) < dryness * 0.72f;
+        if (clearTrees || roll < dryness * 0.85f) {
             changed |= clearNaturalVegetationColumn(level, surfacePos.getX(), surfacePos.getZ(), topY + 1, Math.min(topY + 34, maxY - 1), clearTrees);
         }
 
@@ -356,17 +358,22 @@ public record OrographicVegetationFeature() implements Feature {
         boolean changed = false;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(x, minY, z);
 
-        // Determine once whether this column holds a natural tree (leaves overhead and no nearby structure blocks).
+        // Determine whether this column or an immediate neighbor carries natural leaves so offset tree trunks are never left bare.
         boolean hasNaturalCanopyAbove = false;
         if (includeTrees) {
+            outer:
             for (int y = minY; y <= maxY; y++) {
-                pos.setY(y);
-                BlockState st = level.getBlockState(pos);
-                if (st.is(BlockTags.LEAVES)) {
-                    hasNaturalCanopyAbove = true;
-                    break;
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        pos.set(x + dx, y, z + dz);
+                        if (level.getBlockState(pos).is(BlockTags.LEAVES)) {
+                            hasNaturalCanopyAbove = true;
+                            break outer;
+                        }
+                    }
                 }
             }
+            pos.set(x, minY, z);
         }
 
         for (int y = minY; y <= maxY; y++) {

@@ -14,6 +14,12 @@
      `grass_block` / `podzol` / `mycelium` / `moss_block` / `dirt_path` / `farmland` → `dirt` → `coarse_dirt` → `gravel` → навсегда размывается (без авто-восстановления).
    - Песок, красный песок, снег, ил, глина и хрупкая растительность смываются; дерево (доски, брёвна, заборы, лестницы, плиты, люки, двери) медленно разрушается при включённой опции `erodeWood = true`.
    - **Плотные материалы полностью защищены**: камень, булыжник, глубинный сланец, кирпичи, сланцевые кирпичи, терракота, бетон, стекло, обсидиан, песчаник, руды/металлы, блоки с тегом `minecraft:mineable/pickaxe` и любые блоки с `BlockEntity`.
+   - **Укрепление корнями и хрупкость сухой почвы**: корни мангров / `muddy_mangrove_roots` замедляют эрозию в `4×`, `rooted_dirt` / брёвна / бамбук / тростник — в `3×`, густая трава / папоротники / кусты / мох — в `2×`; а голая сухая почва в дождевой тени размывается в `2×` быстрее.
+   - **Седиментация (наносы)**: размытые песок, красный песок, гравий, ил и глина переносятся вниз по течению и оседают на мелководье / в медленной воде, намывая косы и отмели.
+   - **Оползни на склонах**: подмытый или промокший от ливня крутой мягкий грунт сползает вниз (плотные подпорные стены из камня/кирпичей и корни останавливают обвал).
+   - **Жизненный цикл грязи (`dirt ↔ mud ↔ packed_mud`)**: у воды и под ливнем на влажных склонах `dirt` постепенно размокает в `mud`, а в сухой дождевой тени `mud` высыхает в `packed_mud`.
+   - **Настоящая дождевая тень в погоде (Mixin)**: в сильной дождевой тени прекращаются капли дождя/снега, брызги, звук дождя, наполнение котлов, промокание пашни и накопление снега (причём учитываются и горы, и построенные игроком стены).
+   - **Атмосферные частицы ветра (`WindAtmosphereClient`)**: в сухой тени пыль/песок сносит строго на Запад (`-X`), на влажных склонах и у водопадов тянет лёгкую дымку, а дым от костров отклоняется по ветру.
    - **Связь обеих систем**: во время дождя (`rainRunoffErosion = true`) открытые склоны с мягкой почвой медленно выветриваются **только во влажных/наветренных зонах**, а в сухой дождевой тени смыв от дождя не идёт.
    - Обе динамические системы учитывают **`/tick`**: `/tick freeze` полностью ставит их на паузу, `/tick rate` и `/tick sprint` масштабируют скорость.
    - Прогресс эрозии сохраняется между перезаходами через `SavedData` (`rain_erosion:erosion_state`).
@@ -65,9 +71,11 @@
   - `enableOrographicVegetation` (`true`) — вкл/выкл генерацию растительности по влажности облаков;
   - `sampleStep` (`8`), `upwindFetchCells` (`64`), `oceanEvapRate` (`0.14`), `baseInlandRainLoss` (`0.008`), `orographicLossPerBlock` (`0.024`), `lateralDiffusion` (`0.22`), `continentalBaseMoisture` (`0.68`);
   - `aridThreshold` (`0.20`), `semiAridThreshold` (`0.38`), `humidThreshold` (`0.62`), `jungleThreshold` (`0.78`);
-  - `enableDynamicWindBarriers` (`true`), `minPlayerBarrierHeight` (`8`), `dynamicWindRange` (`96`), `dynamicWindIntervalTicks` (`6`), `dynamicAdaptationChance` (`0.45`).
+  - `enableDynamicWindBarriers` (`true`), `minPlayerBarrierHeight` (`8`), `dynamicWindRange` (`96`), `dynamicWindIntervalTicks` (`6`), `dynamicAdaptationChance` (`0.45`);
+  - `enableTrueWeatherRainShadow` (`true`), `enableWindParticles` (`true`).
 - Секция `[water_erosion]`:
   - `enableWaterErosion` (`true`), `erosionIntervalTicks` (`10`), `erosionChecksPerPlayer` (`140`), `erosionRadius` (`48`), `erosionSpeedMultiplier` (`1.0`);
+  - `enableSedimentation` (`true`), `sedimentDepositChance` (`0.45`), `enableRootStabilization` (`true`), `enableLandslides` (`true`), `maxLandslidesPerBurst` (`6`), `enableMudLifecycle` (`true`);
   - `erodeWood` (`true`), `rainRunoffErosion` (`true`), `dropErodedBlocks` (`false`), `dropErodedPlants` (`true`), `showCracksAndParticles` (`true`), `minErosionY` (`-58`).
 
 ---
@@ -99,13 +107,20 @@ src/main/java/com/carmreal/rainerosion/
 ├── MoistureField.java               # Региональная симуляция влажности облаков (Восток -> Запад)
 ├── OrographicVegetationFeature.java # Генерация растительности в чанках без изменения биомов
 ├── DynamicWindShadowManager.java    # Живая адаптация к стенам и проходам (/tick-совместимая)
-├── WaterErosionManager.java         # Эрозия почв текучей водой и дождевой смыв (/tick-совместимая)
+├── WeatherShadowHelper.java         # Кэшированная проверка дождевой тени (сервер + клиент)
+├── WindAtmosphereClient.java        # Частицы пыли, тумана и дыма костров на Запад (-X)
+├── WaterErosionManager.java         # Эрозия, корни, наносы, оползни и грязь (/tick-совместимая)
 ├── ErosionSavedData.java            # Сохранение прогресса эрозии в SavedData (Codec)
-└── RainErosionCommands.java         # Команды /rainwind
+├── RainErosionCommands.java         # Команды /rainwind
+└── mixin/
+    ├── LevelWeatherMixin.java            # Подавление precipitationAt / isRainingAt на сервере
+    ├── ServerLevelPrecipitationMixin.java # Подавление котлов и снега в дождевой тени
+    └── ClientLevelWeatherMixin.java      # Подавление визуального дождя, брызг и звука на клиенте
 
 src/main/resources/
 ├── META-INF/mods.toml
 ├── pack.mcmeta
+├── rain_erosion.mixins.json
 ├── assets/rain_erosion/lang/{en_us,ru_ru}.json
 └── data/rain_erosion/
     ├── forge/biome_modifier/add_orographic_vegetation.json

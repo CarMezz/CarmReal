@@ -27,9 +27,11 @@ import net.minecraftforge.event.level.LevelEvent;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -515,18 +517,19 @@ public final class DynamicWindShadowManager {
             final boolean fullShadow,
             final RandomSource random
     ) {
-        // Shed non-persistent natural tree leaves overhead (player-placed hedges have PERSISTENT=true and stay untouched).
+        // Wither whole natural trees atomically (leaves + trunk together) so no bald trunks or floating leaf shreds remain.
+        // Player-placed hedges (PERSISTENT=true) and logs near man-made blocks are completely protected.
         if (fullShadow) {
             BlockPos.MutableBlockPos scan = new BlockPos.MutableBlockPos(surfacePos.getX(), abovePos.getY(), surfacePos.getZ());
             int maxScan = Math.min(abovePos.getY() + 28, level.getMaxY() - 1);
-            int shedCount = 0;
-            for (int y = abovePos.getY(); y <= maxScan && shedCount < 4; y++) {
+            for (int y = abovePos.getY(); y <= maxScan; y++) {
                 scan.setY(y);
                 BlockState st = level.getBlockState(scan);
                 if (st.is(BlockTags.LEAVES) && st.hasProperty(LeavesBlock.PERSISTENT) && !st.getValue(LeavesBlock.PERSISTENT)) {
-                    level.setBlock(scan, Blocks.AIR.defaultBlockState(), 3);
-                    level.sendParticles(ParticleTypes.WHITE_ASH, scan.getX() + 0.5, y + 0.5, scan.getZ() + 0.5, 2, 0.25, 0.25, 0.25, 0.01);
-                    shedCount++;
+                    if (random.nextFloat() < 0.35f) {
+                        witherWholeNaturalTree(level, scan.immutable());
+                    }
+                    break;
                 }
             }
         }
@@ -547,12 +550,126 @@ public final class DynamicWindShadowManager {
             level.setBlock(abovePos, dry, 3);
         }
 
+        // #6 Mud lifecycle: wet mud dries into packed mud in strong rain shadows.
+        if (RainErosionConfig.enableMudLifecycle && fullShadow && ground.is(Blocks.MUD) && random.nextFloat() < 0.20f) {
+            level.setBlock(surfacePos, Blocks.PACKED_MUD.defaultBlockState(), 3);
+            level.sendParticles(ParticleTypes.WHITE_ASH, surfacePos.getX() + 0.5, surfacePos.getY() + 1.05, surfacePos.getZ() + 0.5, 2, 0.25, 0.08, 0.25, 0.01);
+        }
+
         if (modifySoil && fullShadow && isGrassLike(ground) && random.nextFloat() < 0.18f) {
             BlockState target = moisture < RainErosionConfig.aridThreshold * 0.55f
                     ? Blocks.SAND.defaultBlockState()
                     : Blocks.COARSE_DIRT.defaultBlockState();
             level.setBlock(surfacePos, target, 3);
         }
+    }
+
+    /**
+     * Bounded flood-fill removal of a single natural tree (non-persistent leaves + attached natural logs).
+     * Aborts completely if any connected log sits near a man-made block (planks/cobblestone/fences/roofs/block entities).
+     */
+    private static void witherWholeNaturalTree(final ServerLevel level, final BlockPos seedLeaf) {
+        final int maxBlocks = 140;
+        Deque<BlockPos> queue = new ArrayDeque<>();
+        Set<BlockPos> visited = new HashSet<>();
+        List<BlockPos> leaves = new ArrayList<>();
+        List<BlockPos> logs = new ArrayList<>();
+
+        queue.add(seedLeaf);
+        visited.add(seedLeaf);
+
+        while (!queue.isEmpty() && visited.size() < maxBlocks) {
+            BlockPos cur = queue.pollFirst();
+            BlockState st = level.getBlockState(cur);
+            boolean isNatLeaf = st.is(BlockTags.LEAVES) && st.hasProperty(LeavesBlock.PERSISTENT) && !st.getValue(LeavesBlock.PERSISTENT);
+            boolean isNatLog = st.is(BlockTags.OVERWORLD_NATURAL_LOGS);
+            if (!isNatLeaf && !isNatLog) {
+                continue;
+            }
+            if (isNatLog && hasNearbyManMadeBlock(level, cur, 3)) {
+                return; // Abort: likely a house, cabin, bridge, or decorative build!
+            }
+            if (isNatLeaf) {
+                leaves.add(cur);
+            } else {
+                logs.add(cur);
+            }
+
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        if (dx == 0 && dy == 0 && dz == 0) {
+                            continue;
+                        }
+                        if (isNatLeaf && Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 1) {
+                            continue;
+                        }
+                        BlockPos next = cur.offset(dx, dy, dz);
+                        // Bound canopy flood-fill within 5 blocks horizontally of the seed leaf so neighboring forest trees aren't merged.
+                        if (Math.abs(next.getX() - seedLeaf.getX()) > 5 || Math.abs(next.getZ() - seedLeaf.getZ()) > 5) {
+                            continue;
+                        }
+                        if (visited.contains(next) || !level.isLoaded(next)) {
+                            continue;
+                        }
+                        BlockState nst = level.getBlockState(next);
+                        boolean nextNatLeaf = nst.is(BlockTags.LEAVES) && nst.hasProperty(LeavesBlock.PERSISTENT) && !nst.getValue(LeavesBlock.PERSISTENT);
+                        boolean nextNatLog = nst.is(BlockTags.OVERWORLD_NATURAL_LOGS);
+                        if (nextNatLeaf || nextNatLog) {
+                            visited.add(next);
+                            queue.addLast(next);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Only remove if this cluster really is bounded (not a giant interconnected mega-forest bridge).
+        if (visited.size() >= maxBlocks) {
+            return;
+        }
+        // Only remove logs that have no nearby persistent player leaves, and never leave bare trunks behind.
+        for (BlockPos lp : leaves) {
+            level.setBlock(lp, Blocks.AIR.defaultBlockState(), 3);
+        }
+        for (BlockPos logPos : logs) {
+            level.setBlock(logPos, Blocks.AIR.defaultBlockState(), 3);
+        }
+        if (!leaves.isEmpty()) {
+            BlockPos fx = leaves.getFirst();
+            level.sendParticles(ParticleTypes.WHITE_ASH, fx.getX() + 0.5, fx.getY() + 0.5, fx.getZ() + 0.5, 6, 0.8, 0.6, 0.8, 0.02);
+        }
+    }
+
+    private static boolean hasNearbyManMadeBlock(final ServerLevel level, final BlockPos center, final int radius) {
+        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -2; dy <= 2; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    if (dx == 0 && dy == 0 && dz == 0) {
+                        continue;
+                    }
+                    probe.set(center.getX() + dx, center.getY() + dy, center.getZ() + dz);
+                    if (!level.isLoaded(probe)) {
+                        continue;
+                    }
+                    BlockState st = level.getBlockState(probe);
+                    if (st.isAir() || st.is(BlockTags.LEAVES) || st.is(BlockTags.OVERWORLD_NATURAL_LOGS) || st.is(BlockTags.DIRT)) {
+                        continue;
+                    }
+                    if (st.is(BlockTags.PLANKS) || st.is(BlockTags.STAIRS) || st.is(BlockTags.SLABS)
+                            || st.is(BlockTags.FENCES) || st.is(BlockTags.WALLS) || st.is(BlockTags.DOORS)
+                            || st.is(BlockTags.TRAPDOORS) || st.is(BlockTags.STONE_BRICKS) || st.is(BlockTags.WOOL)
+                            || st.is(BlockTags.WOOL_CARPETS) || st.is(BlockTags.BEDS) || st.is(BlockTags.CONCRETE)
+                            || st.is(Blocks.COBBLESTONE) || st.is(Blocks.BRICKS) || st.is(Blocks.GLASS)
+                            || st.is(Blocks.TORCH) || st.is(Blocks.WALL_TORCH) || st.is(Blocks.LANTERN)
+                            || st.hasBlockEntity()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static void applyLiveRegrowth(
@@ -652,7 +769,7 @@ public final class DynamicWindShadowManager {
         return generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, randomState);
     }
 
-    private static boolean isTerrainBarrierBlock(final BlockState st) {
+    public static boolean isTerrainBarrierBlock(final BlockState st) {
         if (st.isAir()
                 || st.is(BlockTags.LOGS)
                 || st.is(BlockTags.OVERWORLD_NATURAL_LOGS)

@@ -52,6 +52,7 @@ repositories {
 dependencies {
     implementation minecraft.dependency('net.minecraftforge:forge:26.3-66.1.13')
     annotationProcessor 'net.minecraftforge:eventbus-validator:7.0.6'
+    compileOnly 'org.spongepowered:mixin:0.8.7'
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -66,7 +67,8 @@ jar {
                 'Specification-Version'   : '1',
                 'Implementation-Title'    : project.name,
                 'Implementation-Version'  : project.version,
-                'Implementation-Vendor'   : 'carmreal'
+                'Implementation-Vendor'   : 'carmreal',
+                'MixinConfigs'            : 'rain_erosion.mixins.json'
         ])
     }
 }
