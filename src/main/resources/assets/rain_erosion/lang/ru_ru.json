@@ -1,0 +1,15 @@
+{
+  "command.rain_erosion.info": "§b[Rain & Erosion]§r Облака: §fЗапад (-X)§r (%7$s бл/с, ветер с §fВостока +X§r) | База: §e%1$s§r (§a%3$s§r) | Сейчас: §b%8$s§r (§d%9$s§r) | Облако: §9%2$s§r | Y: §f%4$s§r | Океан на востоке: §f%5$s§r | Пик с наветра: §f+%6$sм",
+  "command.rain_erosion.profile": "§b[Rain & Erosion]§r Восток(+X) → Запад(-X)\n  Зона:   §f%1$s§r  (~океан _тень .сухо =норма Hвлажно Jджунгли *вы)\n  Высота: §7%2$s§r",
+  "command.rain_erosion.erosion.stats": "§b[Rain & Erosion]§r Эрозия: §f%1$s§r | Отслеживается: §e%2$s§r | Размыто всего: §c%3$s§r | Скорость: §f%4$sx§r | Радиус: §f%5$s§r | Дерево: §f%6$s§r | Дождевой смыв: §f%7$s§r",
+  "command.rain_erosion.erosion.toggle": "§b[Rain & Erosion]§r Водная эрозия: §f%1$s§r",
+  "command.rain_erosion.erosion.speed": "§b[Rain & Erosion]§r Множитель скорости эрозии: §f%1$sx§r",
+  "command.rain_erosion.erosion.radius": "§b[Rain & Erosion]§r Радиус проверки эрозии: §f%1$s§r блоков",
+  "command.rain_erosion.surface_soil.query": "§b[Rain & Erosion]§r Изменение почвы (gamerule rain_erosion:modify_surface_soil): §f%1$s§r",
+  "command.rain_erosion.surface_soil.set": "§b[Rain & Erosion]§r Изменение почвы (gamerule rain_erosion:modify_surface_soil) установлено в: §f%1$s§r (действует на новые чанки)",
+  "gamerule.rain_erosion.modify_surface_soil": "Изменять почву в дождевой тени",
+  "gamerule.rain_erosion.modify_surface_soil.description": "Если включено, сильная дождевая тень подсушивает траву в каменистую землю/песок, а влажные наветренные склоны получают мох/подзол (и при генерации, и за постройками).",
+  "command.rain_erosion.windwave.status": "§b[Rain & Erosion]§r Динамические преграды ветру: §f%1$s§r | Активных волн: §e%2$s§r | Дальность: §f%3$s§r | Мин. высота: §f%4$s§r | Интервал: §f%5$s§r тик.",
+  "command.rain_erosion.windwave.refresh": "§b[Rain & Erosion]§r Запущен живой пересчёт ветра в точке (%1$s, %2$s)",
+  "command.rain_erosion.windwave.toggle": "§b[Rain & Erosion]§r Динамические преграды ветру: §f%1$s§r"
+}

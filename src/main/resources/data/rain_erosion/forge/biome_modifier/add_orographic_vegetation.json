@@ -1,0 +1,6 @@
+{
+  "type": "forge:add_features",
+  "biomes": "#minecraft:is_overworld",
+  "features": "rain_erosion:orographic_vegetation",
+  "step": "vegetal_decoration"
+}

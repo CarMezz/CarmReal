@@ -1,0 +1,15 @@
+{
+  "command.rain_erosion.info": "§b[Rain & Erosion]§r Cloud drift: §fWest (-X)§r at %7$s b/s (wind from §fEast +X§r) | Base: §e%1$s§r (§a%3$s§r) | Live: §b%8$s§r (§d%9$s§r) | Cloud: §9%2$s§r | Y: §f%4$s§r | Ocean East: §f%5$s§r | Upwind peak: §f+%6$sm",
+  "command.rain_erosion.profile": "§b[Rain & Erosion]§r East(+X) → West(-X)\n  Zone:   §f%1$s§r  (~ocean _shadow .dry =mod Hhumid Jjungle *you)\n  Height: §7%2$s§r",
+  "command.rain_erosion.erosion.stats": "§b[Rain & Erosion]§r Erosion: §f%1$s§r | Tracked blocks: §e%2$s§r | Total carved: §c%3$s§r | Speed: §f%4$sx§r | Radius: §f%5$s§r | Wood: §f%6$s§r | Rain runoff: §f%7$s§r",
+  "command.rain_erosion.erosion.toggle": "§b[Rain & Erosion]§r Water erosion set to: §f%1$s§r",
+  "command.rain_erosion.erosion.speed": "§b[Rain & Erosion]§r Erosion speed multiplier set to: §f%1$sx§r",
+  "command.rain_erosion.erosion.radius": "§b[Rain & Erosion]§r Erosion sampling radius set to: §f%1$s§r blocks",
+  "command.rain_erosion.surface_soil.query": "§b[Rain & Erosion]§r Surface soil modification (gamerule rain_erosion:modify_surface_soil): §f%1$s§r",
+  "command.rain_erosion.surface_soil.set": "§b[Rain & Erosion]§r Surface soil modification (gamerule rain_erosion:modify_surface_soil) set to: §f%1$s§r (applies to newly generated chunks)",
+  "gamerule.rain_erosion.modify_surface_soil": "Modify surface soil in rain shadows",
+  "gamerule.rain_erosion.modify_surface_soil.description": "When enabled, extreme rain shadows dry grass into coarse dirt/sand and soaked windward slopes gain moss/podzol patches (both in worldgen and behind player-built barriers).",
+  "command.rain_erosion.windwave.status": "§b[Rain & Erosion]§r Dynamic wind barriers: §f%1$s§r | Active waves: §e%2$s§r | Range: §f%3$s§r | Min barrier: §f%4$s§r | Interval: §f%5$s§rt",
+  "command.rain_erosion.windwave.refresh": "§b[Rain & Erosion]§r Triggered live wind-shadow scan at (%1$s, %2$s)",
+  "command.rain_erosion.windwave.toggle": "§b[Rain & Erosion]§r Dynamic wind barriers set to: §f%1$s§r"
+}

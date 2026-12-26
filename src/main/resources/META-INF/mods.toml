@@ -1,0 +1,24 @@
+modLoader="javafml"
+loaderVersion="[66,)"
+license="MIT"
+
+[[mods]]
+modId="rain_erosion"
+version="1.0.0"
+displayName="Rain & Erosion"
+authors="carmreal"
+description='''Combines orographic cloud-moisture rain-shadow vegetation world generation (following vanilla Minecraft cloud drift direction, without altering vanilla biomes) with permanent flowing-water erosion of soft soils where only dense blocks protect terrain.'''
+
+[[dependencies.rain_erosion]]
+    modId="forge"
+    mandatory=true
+    versionRange="[66,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.rain_erosion]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[26.3,26.4,)"
+    ordering="NONE"
+    side="BOTH"
