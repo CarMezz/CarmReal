@@ -106,6 +106,7 @@ src/main/java/com/carmreal/rainerosion/
 ├── RainErosionConfig.java           # ForgeConfigSpec (orographic_rain_shadow, water_erosion)
 ├── MoistureField.java               # Региональная симуляция влажности облаков (Восток -> Запад)
 ├── OrographicVegetationFeature.java # Генерация растительности в чанках без изменения биомов
+├── TreeCleaner.java                 # Целостное удаление деревьев от ствола (без половин и снега в воздухе)
 ├── DynamicWindShadowManager.java    # Живая адаптация к стенам и проходам (/tick-совместимая)
 ├── WeatherShadowHelper.java         # Кэшированная проверка дождевой тени (сервер + клиент)
 ├── WindAtmosphereClient.java        # Частицы пыли, тумана и дыма костров на Запад (-X)

@@ -129,8 +129,13 @@ public record OrographicVegetationFeature() implements Feature {
             final float roll2
     ) {
         boolean changed = false;
-        // Strip natural trees and lush vegetation in the rain shadow.
-        changed |= clearNaturalVegetationColumn(level, surfacePos.getX(), surfacePos.getZ(), topY + 1, Math.min(topY + 34, maxY - 1), true);
+        // Remove whole natural tree anchored at this column (never slices canopies vertically across borders!).
+        BlockPos above = surfacePos.above();
+        if (level.getBlockState(above).is(BlockTags.OVERWORLD_NATURAL_LOGS)) {
+            changed |= TreeCleaner.removeWholeNaturalTreeAt(level, above, 2);
+        }
+        // Clear small ground plants only (leaves/logs are handled whole-tree above).
+        changed |= clearGroundPlantsColumn(level, surfacePos.getX(), surfacePos.getZ(), topY + 1, Math.min(topY + 10, maxY - 1));
 
         // Optional soil drying (controlled by gamerule rain_erosion:modify_surface_soil, off by default).
         BlockState currentGround = ground;
@@ -146,7 +151,6 @@ public record OrographicVegetationFeature() implements Feature {
             }
         }
 
-        BlockPos above = surfacePos.above();
         if (level.isEmptyBlock(above) && (isFertileSoil(currentGround) || isSandySoil(currentGround))) {
             // Keep arid flora sparse (~4% total) so rain shadows look dry rather than carpeted in dry grass.
             if (roll < 0.022f) {
@@ -184,15 +188,19 @@ public record OrographicVegetationFeature() implements Feature {
         float dryness = (float) Math.max(0.0, Math.min(1.0, (semi - moisture) / Math.max(0.01, semi - arid)));
 
         boolean changed = false;
-        // Decide tree removal per 6x6 cell so an entire tree is either removed cleanly or kept fully intact (no bald trunks!).
-        int cellX = Math.floorDiv(surfacePos.getX(), 6);
-        int cellZ = Math.floorDiv(surfacePos.getZ(), 6);
-        boolean clearTrees = columnHash(seed, cellX, cellZ, 0x3C6EF372L) < dryness * 0.72f;
-        if (clearTrees || roll < dryness * 0.85f) {
-            changed |= clearNaturalVegetationColumn(level, surfacePos.getX(), surfacePos.getZ(), topY + 1, Math.min(topY + 34, maxY - 1), clearTrees);
+        BlockPos above = surfacePos.above();
+        // Decide once per actual tree trunk so trees are either removed completely or kept 100% intact.
+        if (level.getBlockState(above).is(BlockTags.OVERWORLD_NATURAL_LOGS)) {
+            float treeRoll = columnHash(seed, surfacePos.getX(), surfacePos.getZ(), 0x3C6EF372L);
+            if (treeRoll < dryness * 0.72f) {
+                changed |= TreeCleaner.removeWholeNaturalTreeAt(level, above, 2);
+            }
+        }
+        // Thin small ground plants only (never slice leaves/trunks per column!).
+        if (roll < dryness * 0.85f) {
+            changed |= clearGroundPlantsColumn(level, surfacePos.getX(), surfacePos.getZ(), topY + 1, Math.min(topY + 8, maxY - 1));
         }
 
-        BlockPos above = surfacePos.above();
         if (level.isEmptyBlock(above) && (isFertileSoil(ground) || isSandySoil(ground))) {
             if (roll < dryness * 0.014f) {
                 safeSet(level, above, Blocks.SHORT_DRY_GRASS.defaultBlockState());
@@ -347,104 +355,24 @@ public record OrographicVegetationFeature() implements Feature {
         return changed;
     }
 
-    private static boolean clearNaturalVegetationColumn(
+    private static boolean clearGroundPlantsColumn(
             final WorldGenLevel level,
             final int x,
             final int z,
             final int minY,
-            final int maxY,
-            final boolean includeTrees
+            final int maxY
     ) {
         boolean changed = false;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(x, minY, z);
-
-        // Determine whether this column or an immediate neighbor carries natural leaves so offset tree trunks are never left bare.
-        boolean hasNaturalCanopyAbove = false;
-        if (includeTrees) {
-            outer:
-            for (int y = minY; y <= maxY; y++) {
-                for (int dx = -1; dx <= 1; dx++) {
-                    for (int dz = -1; dz <= 1; dz++) {
-                        pos.set(x + dx, y, z + dz);
-                        if (level.getBlockState(pos).is(BlockTags.LEAVES)) {
-                            hasNaturalCanopyAbove = true;
-                            break outer;
-                        }
-                    }
-                }
-            }
-            pos.set(x, minY, z);
-        }
-
         for (int y = minY; y <= maxY; y++) {
             pos.setY(y);
             BlockState st = level.getBlockState(pos);
-            if (st.isAir()) {
-                continue;
-            }
-            if (isRemovablePlant(st)) {
+            if (!st.isAir() && isRemovablePlant(st)) {
                 safeSet(level, pos, Blocks.AIR.defaultBlockState());
                 changed = true;
-            } else if (includeTrees && (st.is(BlockTags.LEAVES) || st.is(Blocks.COCOA))) {
-                if (!hasNearbyManMadeBlock(level, pos, 2)) {
-                    safeSet(level, pos, Blocks.AIR.defaultBlockState());
-                    changed = true;
-                }
-            } else if (includeTrees && hasNaturalCanopyAbove && st.is(BlockTags.OVERWORLD_NATURAL_LOGS)) {
-                if (!hasNearbyManMadeBlock(level, pos, 3)) {
-                    safeSet(level, pos, Blocks.AIR.defaultBlockState());
-                    changed = true;
-                }
             }
         }
         return changed;
-    }
-
-    private static boolean hasNearbyManMadeBlock(final WorldGenLevel level, final BlockPos center, final int radius) {
-        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dy = -2; dy <= 2; dy++) {
-                for (int dz = -radius; dz <= radius; dz++) {
-                    if (dx == 0 && dy == 0 && dz == 0) {
-                        continue;
-                    }
-                    probe.set(center.getX() + dx, center.getY() + dy, center.getZ() + dz);
-                    BlockState st = level.getBlockState(probe);
-                    if (isManMadeBlock(st)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
-    private static boolean isManMadeBlock(final BlockState st) {
-        if (st.isAir() || st.is(BlockTags.LEAVES) || st.is(BlockTags.OVERWORLD_NATURAL_LOGS) || st.is(BlockTags.DIRT)) {
-            return false;
-        }
-        return st.is(BlockTags.PLANKS)
-                || st.is(BlockTags.STAIRS)
-                || st.is(BlockTags.SLABS)
-                || st.is(BlockTags.FENCES)
-                || st.is(BlockTags.WALLS)
-                || st.is(BlockTags.DOORS)
-                || st.is(BlockTags.TRAPDOORS)
-                || st.is(BlockTags.STONE_BRICKS)
-                || st.is(BlockTags.WOOL)
-                || st.is(BlockTags.WOOL_CARPETS)
-                || st.is(BlockTags.BEDS)
-                || st.is(BlockTags.CONCRETE)
-                || st.is(Blocks.COBBLESTONE)
-                || st.is(Blocks.BRICKS)
-                || st.is(Blocks.GLASS)
-                || st.is(Blocks.TORCH)
-                || st.is(Blocks.WALL_TORCH)
-                || st.is(Blocks.LANTERN)
-                || st.is(Blocks.CHEST)
-                || st.is(Blocks.CRAFTING_TABLE)
-                || st.is(Blocks.FURNACE)
-                || st.hasBlockEntity();
     }
 
     private static boolean isRemovablePlant(final BlockState st) {
